@@ -1,5 +1,9 @@
 # Servicios Go de SIG-Desk en el MKS (opción B: procesos del host)
 
+> **EN RETIRO (ADR-0002, 2026-12-23).** SIG-Desk fue reemplazado por SIGNexus, que se instala con su propio
+> paquete. No iniciar fases nuevas ni publicar versiones desde aquí; se conserva solo para operar el rollback
+> durante la observación. Retiro: `docs/runbook.md`.
+
 Los 4 servicios HTTP de SIG-Desk corren como **servicios de Windows (NSSM)**, detrás de Kong
 (contenedor), que a su vez está detrás del borde (`sig-edge-nginx`). Es una solución transitoria hasta
 que cada servicio tenga Dockerfile; ver `SIG-Desk-Backend/kong.yml` (cabecera).

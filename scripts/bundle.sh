@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Empaqueta TODOS los compose (borde + SLC + SIG-Desk) en un solo .tar para copiarlo
+# Empaqueta TODOS los compose (borde + SLC + SIGNexus) en un solo .tar para copiarlo
 # al servidor sin clonar los repos. Usa `git archive` de cada repo (solo lo commiteado:
 # sin .env, certificados ni claves). Uso: scripts/bundle.sh  → dist/sig-infra-<version>.tar
 #
 #   SLC_REPO     (default ../SLC-SIG_platform)
-#   SIGDESK_REPO (default ../SIG-Desk/SIG-Desk-Backend)
+#   NEXUS_REPO   (default ../SIGNexus)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 INFRA="$PWD"
 SLC_REPO="$(cd "${SLC_REPO:-../SLC-SIG_platform}" && pwd)"
-SIGDESK_REPO="$(cd "${SIGDESK_REPO:-../SIG-Desk/SIG-Desk-Backend}" && pwd)"
+NEXUS_REPO="$(cd "${NEXUS_REPO:-../SIGNexus}" && pwd)"
 
 VERSION="$(git describe --tags --always --dirty=-wip)"
 NAME="sig-infra-${VERSION}"
@@ -29,16 +29,22 @@ git -C "$SLC_REPO" archive --format=tar HEAD \
   docker/docker-compose.sigdesk.yml docker/nginx.conf docker/init-db docker/Dockerfile \
   docker/entrypoint.sh | tar -x -C "$STAGE/$NAME/slc"
 
-# 3) SIG-Desk-Backend
-mkdir -p "$STAGE/$NAME/sigdesk"
-git -C "$SIGDESK_REPO" archive --format=tar HEAD \
-  compose.yaml compose.override.yaml compose.edge.yaml kong.yml .env.example \
-  scripts/init-multiple-dbs.sh | tar -x -C "$STAGE/$NAME/sigdesk"
+# 3) SIGNexus: los mismos compose que lleva su paquete de servidor
+#    (deploy/windows-server/build-package.ps1, lista $textFiles), con la misma disposición.
+mkdir -p "$STAGE/$NAME/signexus"
+git -C "$NEXUS_REPO" archive --format=tar HEAD \
+  BACKEND/compose.prod.yaml BACKEND/kong.prod.yml \
+  deploy/beta/compose.infra.yaml deploy/beta/compose.overlay.yaml deploy/beta/beta.env.example \
+  deploy/beta/postgres deploy/beta/edge \
+  deploy/windows-server/compose.windows.yaml deploy/windows-server/compose.windows-edge.yaml \
+  deploy/windows-server/compose.windows-sin-ia.yaml deploy/windows-server/compose.windows-sin-frontend.yaml \
+  deploy/windows-server/nexus.env.example deploy/windows-server/README.md \
+  | tar -x -C "$STAGE/$NAME/signexus"
 
 cat > "$STAGE/$NAME/MANIFEST.txt" <<EOM
 sig-infra:  $(sha "$INFRA")
 slc:        $(sha "$SLC_REPO") ($(git -C "$SLC_REPO" branch --show-current))
-sigdesk:    $(sha "$SIGDESK_REPO") ($(git -C "$SIGDESK_REPO" branch --show-current))
+signexus:   $(sha "$NEXUS_REPO") ($(git -C "$NEXUS_REPO" branch --show-current))
 generado:   $(date -Iseconds)
 EOM
 
@@ -52,26 +58,31 @@ código fuente, `.env`, certificados ni claves: se colocan a mano en el servidor
 |---|---|---|
 | `edge/` | Borde nginx compartido (`make up`) | `edge/.env` (de `.env.example`), certs en `edge/certs/` |
 | `slc/` | SLC-SIG_platform (`docker/docker-compose*.yml`) | `slc/.env` (de `.env.example`), `slc/docker/certs/` si usas ssl |
-| `sigdesk/` | SIG-Desk-Backend (`compose*.yaml`, `kong.yml`) | `sigdesk/.env` (de `.env.example`) |
+| `signexus/` | SIGNexus (compose de producción, Kong, overlays del servidor Windows) | Ninguno a mano: los crea su instalador (ver abajo) |
 
-## Limitaciones: servicios con `build:`
+## Limitaciones: las imágenes no viajan en este .tar
 
-Estos servicios se CONSTRUYEN desde código fuente, que no viaja en el .tar. Sin el repo,
-`docker compose up` falla en ellos salvo que lleves la imagen ya construida
-(`docker save` / `docker load`, o un registry) y la referencies con `image:`:
+- **SIGNexus** se instala con SU paquete (`SIGNexus-Servidor-<version>`, generado por
+  `SIGNexus/deploy/windows-server/build-package.ps1`), que sí trae las imágenes, genera los
+  secretos y hace respaldo antes de actualizar. `signexus/` aquí es la referencia de los
+  compose con los que se probó este borde; no lo levantes a mano sobre una instalación viva.
+
+Estos servicios de SLC se CONSTRUYEN desde código fuente. Sin el repo, `docker compose up`
+falla en ellos salvo que lleves la imagen ya construida (`docker save` / `docker load`, o un
+registry) y la referencies con `image:`:
 
 - SLC: `web` y `poller` (`slc/docker/Dockerfile`, contexto = repo completo).
-- SIG-Desk: `rag_service` (x2), `knowledge_service`, `ai_advisor_service` y, por el override, `cli_gateway`.
-- Los microservicios Go de SIG-Desk (organization, resource, tickets, workflow, notification,
-  change, problem) NO están en compose: hoy corren como procesos de host (`go run .`).
 
-Lo que sí levanta sin código fuente: infraestructura con imágenes públicas (Postgres, Kafka, Kong, etc.).
+Lo que sí levanta sin código fuente: el borde y la infraestructura con imágenes públicas.
 
 ## Orden sugerido
 
 1. `cd edge && cp .env.example .env` y `make -C .. network` (crea `sig-edge`).
-2. Backends con sus compose (SLC con `-f docker/docker-compose.yml -f docker/docker-compose.sigdesk.yml`).
-3. `make up` (borde). El corte desde el nginx de SLC está en `docs/runbook.md`.
+2. SLC con su compose (`web` debe unirse a `sig-edge` como `slc-web`).
+3. `make up` (borde): publica el 8091.
+4. SIGNexus con `Instalar-Nexus.cmd`. Va DESPUÉS del borde: el instalador busca el contenedor
+   que publica el 8091 y une Kong y la web a su red como `signexus-kong` y `signexus-frontend`.
+5. `make smoke`. Corte y rollback: `docs/runbook.md`.
 EOM
 
 tar -cf "dist/${NAME}.tar" -C "$STAGE" "$NAME"

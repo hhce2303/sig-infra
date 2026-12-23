@@ -1,4 +1,4 @@
-# Borde compartido de SIG: un único nginx delante de SLC-SIG_platform y SIG-Desk (Kong).
+# Borde compartido de SIG: un único nginx delante de SLC-SIG_platform y SIGNexus.
 # Contrato completo: ../README.md. Corte desde SLC: ../docs/runbook.md.
 name: sig-edge
 
@@ -17,7 +17,8 @@ services:
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
       - ./nginx/snippets:/etc/nginx/snippets:ro
       - ./certs:/etc/nginx/certs:ro
-      # Contenido estático por vhost (p. ej. la página temporal de nexus.sig.systems).
+      # Contenido estático por vhost. Nexus ya no lo usa (lo sirve signexus-frontend); se
+      # mantiene para el rollback del corte (docs/runbook.md).
       - ./sites:/srv/sites:ro
       # Media de SLC (planos indoor), solo lectura. Volumen externo de SLC-SIG_platform.
       - slc_media:/app/media:ro

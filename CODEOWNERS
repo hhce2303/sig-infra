@@ -3,4 +3,6 @@
 # Sustituir el correo por el usuario de GitHub (@usuario) cuando el repo se publique.
 *                                  hector.cruz@sig.systems
 /edge/nginx/conf.d/api.sig.systems.conf    hector.cruz@sig.systems
+/edge/nginx/conf.d/nexus.sig.systems.conf  hector.cruz@sig.systems
+# En retiro (docs/adr/0002):
 /edge/nginx/conf.d/desk.sig.systems.conf   hector.cruz@sig.systems

@@ -4,7 +4,7 @@
 
 1. **SLC web en `sig-edge` con alias `slc-web`.** En SLC-SIG_platform, el servicio `web` debe unirse a la red externa `sig-edge` con `aliases: [slc-web]` (overlay propio, p. ej. `docker-compose.edge.yml`). Sin esto el borde responde 502 en `api.`.
 2. **Volumen de media.** Confirmar el nombre real (`docker volume ls | grep media_data`) y ponerlo en `edge/.env` (`SLC_MEDIA_VOLUME`).
-3. **Kong** sigue uniéndose a `sig-edge` como `sigdesk-kong` (`SIG-Desk-Backend/compose.edge.yaml`).
+3. **Kong de SIG-Desk** (en retiro) se une a `sig-edge` como `sigdesk-kong` (`SIG-Desk-Backend/compose.edge.yaml`). SIGNexus se une solo, ver su sección.
 4. **Django detrás del proxy:** `TRUST_PROXY_HEADERS=true` en SLC solo cuando el borde termine TLS (Fase 3).
 5. Certificados manuales (si aplica) en `edge/certs/`; nunca en git.
 
@@ -13,7 +13,7 @@
 1. `make network && cd edge && docker compose config -q` y `make check`.
 2. En el servidor, parar el nginx de SLC: `docker compose -f docker/docker-compose.yml stop nginx` (libera el puerto 8091).
 3. `make up` en `sig-infra`.
-4. `make smoke`. Verificar además: `/media/` de un plano indoor, un stream SSE de `/api/`, login de SIG-Desk (`/desk-api/`).
+4. `make smoke`. Verificar además: `/media/` de un plano indoor, un stream SSE de `/api/`, login de SIGNexus.
 5. Observar una semana antes de borrar el nginx de SLC (Fase 2 → cierre).
 
 ## Rollback
@@ -50,24 +50,45 @@ a `CSRF_TRUSTED_ORIGINS`, para que Django reconozca las peticiones como HTTPS.
 
 Rollback: `git checkout <commit anterior> -- edge scripts && cd edge && docker compose up -d` (vuelve a HTTP en el 8091).
 
-## SIGNexus (frontend en nexus.sig.systems)
+## Corte de nexus.sig.systems a SIGNexus (ADR-0002)
 
-Estático servido por el borde desde `edge/sites/nexus/` (fuera de git). Las URLs de backend se
-fijan al compilar (Vite):
+Solo cambia un archivo de vhost y se recarga: `api.` y `desk.` no se tocan. No mueve datos de SIG-Desk.
 
-```bash
-# compilar sin Node en el host (repo SIGSystems/SIGNexus clonado en ../SIGNexus)
-docker run --rm -v "$PWD/../SIGNexus:/src:ro" -v "C:/SIG/SIGNexus/staging:/out" \
-  -e VITE_API_URL=https://nexus.sig.systems:8091/desk-api \
-  -e VITE_SIGTOOLS_API_URL=https://api.sig.systems:8091 \
-  node:24-alpine sh -c 'cp -r /src/FRONTEND /b && cd /b && npm ci && npm run build && cp -r dist/. /out/'
-scripts/deploy-nexus.sh C:/SIG/SIGNexus/staging     # publica (sin recargar nginx)
-scripts/deploy-nexus.sh --rollback                  # vuelve al build anterior
-```
+Previo (solo lectura):
+1. ¿Quién publica el 8091? `docker ps --filter publish=8091 --format '{{.Names}}'` debe decir
+   `sig-edge-nginx`. Si dice `SIGplatform-nginx`, el corte de la Fase 2 no está vigente en ese servidor:
+   detente, este runbook no aplica.
+2. SIGNexus instalado y sano, y unido a la red del borde. Los dos comandos deben responder:
+   ```bash
+   docker exec sig-edge-nginx wget -qO- http://signexus-kong:8000/auditoria/health
+   docker exec sig-edge-nginx wget -qO- http://signexus-frontend:8080/healthz
+   ```
+   Si no resuelven, ejecutar `Iniciar-Nexus.cmd` con el borde encendido (ahí se une a la red).
+3. Anotar el commit actual (`git rev-parse --short HEAD`): es el punto de rollback.
 
-`nexus.sig.systems/desk-api/*` → Kong (mismo origen). El login va a `https://api.sig.systems:8091`
-(otro origen, mismo sitio): `https://nexus.sig.systems:8091` debe estar en `CORS_ALLOWED_ORIGINS` y
-`CSRF_TRUSTED_ORIGINS` de SLC. Sin build publicado, copiar `edge/sites/_placeholder/` a `edge/sites/nexus/`.
+Corte:
+1. `git pull`, `make check` y `make reload`. No hay que recrear el contenedor.
+2. `make smoke`. Además, a mano: login, un ticket, adjunto y avisos en vivo; y una llamada con `API_KEY`.
+3. Deshabilitar la publicación estática, que ya no tiene efecto:
+   `Disable-ScheduledTask -TaskName SIGNexus-Deploy`.
+
+Rollback: `git checkout <commit anterior> -- edge/nginx && make reload`. El build estático sigue en
+`edge/sites/nexus/`. Lo que se haya creado en SIGNexus después del corte se queda en SIGNexus.
+
+No ejecutar `Conectar-Dominio.cmd` en este borde: se niega, porque el sitio ya existe. El vhost se cambia en la
+plantilla de SIGNexus y se trae aquí por PR.
+
+**Retirar el alias `/desk-api/`** cuando esto lleve una semana en cero:
+`docker logs --since 168h sig-edge-nginx 2>&1 | grep '"nexus.sig.systems"' | grep -c ' /desk-api/'`
+
+## Retiro de SIG-Desk (después de observar el corte)
+
+Cada paso lo aprueba Héctor. Los datos no se borran hasta el último.
+1. Confirmar que nadie usa `desk.sig.systems` (mismo `grep`, con ese host).
+2. Decidir qué datos de SIG-Desk se migran y cuáles se archivan. Respaldar sus bases y **probar la restauración**.
+3. PR que borra `conf.d/desk.sig.systems.conf` y `orchestration/sigdesk/`; `make reload`.
+4. Detener los servicios `SIGDesk-*` y el compose de SIG-Desk (`down`, **sin** `-v`).
+5. Pasado el plazo de retención acordado, eliminar volúmenes y archivar el repo en GitHub.
 
 ## Certificado: cadena con firma cruzada (obligatorio al renovar)
 

@@ -1,5 +1,9 @@
 # ROADMAP — SIG-Desk en producción (MKS)
 
+> **EN RETIRO (ADR-0002, 2026-12-23).** SIG-Desk fue reemplazado por SIGNexus, que se instala con su propio
+> paquete. No iniciar fases nuevas ni publicar versiones desde aquí; se conserva solo para operar el rollback
+> durante la observación. Retiro: `docs/runbook.md`.
+
 Metas y restricciones: [GOALS.md](GOALS.md). Operación de los servicios: [README.md](README.md).
 
 **Regla:** cada fase termina en un **punto de revisión**. Héctor Cruz la revisa y aprueba antes de iniciar la
